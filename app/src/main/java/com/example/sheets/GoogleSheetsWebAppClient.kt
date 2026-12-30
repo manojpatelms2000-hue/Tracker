@@ -381,7 +381,11 @@ class GoogleSheetsWebAppClient(
             return hostOk && parsed.encodedPath.contains("/macros/s/")
         }
 
-        const val APPS_SCRIPT_TEMPLATE = """var EXCLUDED_COLUMNS = {
+        const val APPS_SCRIPT_TEMPLATE = """// Google Sheet Name: Trials build tracker
+// Sheet Tab Name: UnitRecords
+// Apps Script Project Name: Trials build tracker Sync
+
+var EXCLUDED_COLUMNS = {
   'photo link': true,
   'photo file id': true,
   'photo preview': true
