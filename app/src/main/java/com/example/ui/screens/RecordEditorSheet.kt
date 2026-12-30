@@ -93,6 +93,8 @@ fun RecordEditorSheet(
     var boardNumbers by remember { mutableStateOf(initialRecord.boardNumbers) }
     var tuveNumbers by remember { mutableStateOf(initialRecord.tuveNumbers) }
     var unitSlNo by remember { mutableStateOf(initialRecord.unitSlNo) }
+    var workAuthNo by remember { mutableStateOf(initialRecord.workAuthNo) }
+    var tenderNo by remember { mutableStateOf(initialRecord.tenderNo) }
 
     var cfgRecording by remember { mutableStateOf(initialRecord.cfgRecording) }
     var cfgNonRecording by remember { mutableStateOf(initialRecord.cfgNonRecording) }
@@ -139,7 +141,7 @@ fun RecordEditorSheet(
                         color = sheetColors.headerText
                     )
                     Text(
-                        text = "All 18 spreadsheet columns",
+                        text = "All 20 spreadsheet columns",
                         style = MaterialTheme.typography.labelSmall,
                         color = sheetColors.headerText.copy(alpha = 0.78f)
                     )
@@ -293,6 +295,32 @@ fun RecordEditorSheet(
                         .fillMaxWidth()
                         .testTag("input_unit_sl_no")
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = workAuthNo,
+                        onValueChange = { workAuthNo = it },
+                        label = { Text("Work Auth No") },
+                        placeholder = { Text("Authorization No") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("input_work_auth_no")
+                    )
+                    OutlinedTextField(
+                        value = tenderNo,
+                        onValueChange = { tenderNo = it },
+                        label = { Text("Tender No.") },
+                        placeholder = { Text("Tender No.") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("input_tender_no")
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -491,6 +519,8 @@ fun RecordEditorSheet(
                             boardNumbers = boardNumbers.trim(),
                             tuveNumbers = tuveNumbers.trim(),
                             unitSlNo = unitSlNo.trim(),
+                            workAuthNo = workAuthNo.trim(),
+                            tenderNo = tenderNo.trim(),
                             cfgRecording = cfgRecording,
                             cfgNonRecording = cfgNonRecording,
                             cfgLaser = cfgLaser,

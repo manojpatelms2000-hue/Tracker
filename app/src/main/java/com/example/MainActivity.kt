@@ -1,16 +1,12 @@
 package com.example
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,7 +35,6 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.ViewAgenda
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -63,7 +58,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,10 +76,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppDatabase
 import com.example.data.ProductionRecord
 import com.example.data.ProductionRepository
-import com.example.sheets.SheetsAuthManager
-import com.example.sheets.SheetsAuthManager.findActivity
+import com.example.sheets.GoogleSheetsWebAppClient
 import com.example.sheets.SheetsPreferences
-import com.example.sheets.SyncMode
 import com.example.sheets.SyncPhase
 import com.example.ui.AppTab
 import com.example.ui.ProductionViewModel
@@ -98,9 +90,6 @@ import com.example.ui.screens.SummaryDashboardScreen
 import com.example.ui.theme.LineSheetTheme
 import com.example.ui.theme.LocalSheetColors
 import com.example.ui.theme.SheetPills
-import com.google.android.gms.common.api.ApiException
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,7 +115,6 @@ class MainActivity : ComponentActivity() {
 fun LineSheetApp(viewModel: ProductionViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
@@ -170,92 +158,8 @@ fun LineSheetApp(viewModel: ProductionViewModel) {
         }
     }
 
-    // Google Identity AuthorizationClient consent launcher
-    val authorizationLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { activityResult ->
-        if (activityResult.resultCode == Activity.RESULT_OK && activityResult.data != null) {
-            try {
-                val result = SheetsAuthManager.parseAuthorizationIntent(context, activityResult.data)
-                val token = result?.accessToken
-                if (!token.isNullOrBlank()) {
-                    viewModel.onAuthorizationGranted(token)
-                    if (syncState.spreadsheetId.isBlank()) {
-                        showSyncSheet = true
-                    }
-                    viewModel.postMessage("Google Account connected")
-                } else {
-                    val msg = "Google did not return an access token. Please try again."
-                    viewModel.onAuthorizationFailed(msg)
-                    viewModel.postMessage(msg)
-                }
-            } catch (e: ApiException) {
-                val msg = SheetsAuthManager.describeAuthError(e)
-                viewModel.onAuthorizationFailed(msg)
-                viewModel.postMessage(msg)
-            } catch (e: Exception) {
-                val msg = SheetsAuthManager.describeAuthError(e)
-                viewModel.onAuthorizationFailed(msg)
-                viewModel.postMessage(msg)
-            }
-        } else if (activityResult.resultCode == Activity.RESULT_CANCELED) {
-            viewModel.setAuthorizing(false)
-            viewModel.postMessage("Google Account connection canceled")
-        } else {
-            val msg = "Google authorization did not return a response."
-            viewModel.onAuthorizationFailed(msg)
-            viewModel.postMessage(msg)
-        }
-    }
-
-    fun startGoogleSheetsAuth() {
-        val activity = context.findActivity()
-        if (activity == null) {
-            val msg = "Unable to launch Google authorization without an Activity."
-            viewModel.onAuthorizationFailed(msg)
-            viewModel.postMessage(msg)
-            return
-        }
-        if (!SheetsAuthManager.isPlayServicesAvailable(context)) {
-            val msg = "Google Play Services is unavailable on this device. Use Fixed Sheet & Web App mode instead."
-            viewModel.onAuthorizationFailed(msg)
-            viewModel.postMessage(msg)
-            return
-        }
-        viewModel.setAuthorizing(true)
-        scope.launch {
-            try {
-                val result = SheetsAuthManager.authorize(activity)
-                val pendingIntent = result.pendingIntent
-                if (result.hasResolution() && pendingIntent != null) {
-                    val req = IntentSenderRequest.Builder(pendingIntent.intentSender).build()
-                    authorizationLauncher.launch(req)
-                } else {
-                    val token = result.accessToken
-                    if (!token.isNullOrBlank()) {
-                        viewModel.onAuthorizationGranted(token)
-                        if (syncState.spreadsheetId.isBlank()) {
-                            showSyncSheet = true
-                        }
-                        viewModel.postMessage("Google Account connected")
-                    } else {
-                        val msg = "No access token returned. Try again or use Fixed Sheet & Web App mode."
-                        viewModel.onAuthorizationFailed(msg)
-                        viewModel.postMessage(msg)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val msg = SheetsAuthManager.describeAuthError(e)
-                viewModel.onAuthorizationFailed(msg)
-                viewModel.postMessage(msg)
-            }
-        }
-    }
-
     fun openLinkedSheet() {
-        val url = SheetsAuthManager.buildSafeSpreadsheetUrl(syncState.spreadsheetId)
+        val url = GoogleSheetsWebAppClient.buildSafeSpreadsheetUrl(syncState.spreadsheetId)
         if (url == null) {
             viewModel.postMessage("Invalid spreadsheet link")
             return
@@ -433,6 +337,7 @@ fun LineSheetApp(viewModel: ProductionViewModel) {
                                     knownModels = uiState.knownModels,
                                     knownBuilders = uiState.knownBuilders,
                                     syncPhase = syncState.phase,
+                                    sheetDesign = syncState.sheetDesign,
                                     onOpenSync = { showSyncSheet = true },
                                     onSelectRecord = { viewModel.selectRecord(it.id) },
                                     onEditRecord = { editingRecord = it },
@@ -460,7 +365,6 @@ fun LineSheetApp(viewModel: ProductionViewModel) {
                                     summary = uiState.summary,
                                     records = uiState.allRecords,
                                     syncState = syncState,
-                                    onOpenSync = { showSyncSheet = true },
                                     onFilterByStatus = { status ->
                                         viewModel.clearFilters()
                                         viewModel.toggleStatusFilter(status)
@@ -475,25 +379,24 @@ fun LineSheetApp(viewModel: ProductionViewModel) {
                                     onToggleAutoSync = viewModel::toggleAutoSync,
                                     onToggleAutoImport = viewModel::toggleAutoImport,
                                     onSaveAndUpdate = {
-                                        when {
-                                            syncState.isReadyToSync -> viewModel.pushToSheetsNow(silent = false)
-                                            syncState.syncMode == SyncMode.OAUTH && !syncState.isAuthorized -> startGoogleSheetsAuth()
-                                            else -> showSyncSheet = true
+                                        if (syncState.isReadyToSync) {
+                                            viewModel.pushToSheetsNow(silent = false)
+                                        } else {
+                                            showSyncSheet = true
                                         }
                                     },
                                     onImportNow = {
-                                        when {
-                                            syncState.isReadyToSync -> viewModel.pullFromSheetsNow(silent = false)
-                                            syncState.syncMode == SyncMode.OAUTH && !syncState.isAuthorized -> startGoogleSheetsAuth()
-                                            else -> showSyncSheet = true
+                                        if (syncState.isReadyToSync) {
+                                            viewModel.pullFromSheetsNow(silent = false)
+                                        } else {
+                                            showSyncSheet = true
                                         }
                                     },
                                     onOpenSheet = ::openLinkedSheet,
-                                    onSwitchSyncMode = viewModel::switchSyncMode,
                                     onSaveWebAppConfig = viewModel::saveWebAppConfig,
-                                    onConnectGoogle = ::startGoogleSheetsAuth,
+                                    onDesignChange = viewModel::updateSheetDesign,
                                     onCopyScriptSuccess = {
-                                        viewModel.postMessage("Copied Apps Script code to clipboard")
+                                        viewModel.postMessage("Copied updated Apps Script code — paste & deploy new version")
                                     }
                                 )
                             }
@@ -528,21 +431,17 @@ fun LineSheetApp(viewModel: ProductionViewModel) {
             syncState = syncState,
             recordCount = uiState.allRecords.size,
             onDismiss = { showSyncSheet = false },
-            onConnectGoogle = ::startGoogleSheetsAuth,
-            onCreateNewSheet = viewModel::createAndLinkNewSheet,
-            onLinkExistingSheet = viewModel::linkExistingSheet,
-            onRefreshDriveFiles = viewModel::refreshDriveSpreadsheets,
             onToggleAutoSync = viewModel::toggleAutoSync,
             onToggleAutoImport = viewModel::toggleAutoImport,
-            onSwitchMode = viewModel::switchSyncMode,
             onSaveWebAppConfig = viewModel::saveWebAppConfig,
+            onDesignChange = viewModel::updateSheetDesign,
             onCopyScriptSuccess = {
-                viewModel.postMessage("Copied Apps Script code to clipboard")
+                viewModel.postMessage("Copied updated Apps Script code — paste & deploy new version")
             },
             onPushNow = { viewModel.pushToSheetsNow(silent = false) },
             onPullNow = { viewModel.pullFromSheetsNow(silent = false) },
             onOpenInSheets = ::openLinkedSheet,
-            onDisconnect = { viewModel.disconnectSheet(context) }
+            onDisconnect = viewModel::disconnectSheet
         )
     }
 }
@@ -562,16 +461,6 @@ private fun SyncTopBarPill(
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer,
             "Saving"
-        )
-        SyncPhase.AUTHORIZING -> Triple(
-            MaterialTheme.colorScheme.secondaryContainer,
-            MaterialTheme.colorScheme.onSecondaryContainer,
-            "Connecting"
-        )
-        SyncPhase.AUTH_REQUIRED -> Triple(
-            SheetPills.Wip.background,
-            SheetPills.Wip.content,
-            "Reconnect"
         )
         SyncPhase.ERROR -> Triple(
             SheetPills.IssueTint.background,
@@ -600,7 +489,7 @@ private fun SyncTopBarPill(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             when (phase) {
-                SyncPhase.SYNCING, SyncPhase.AUTHORIZING -> CircularProgressIndicator(
+                SyncPhase.SYNCING -> CircularProgressIndicator(
                     modifier = Modifier.size(13.dp),
                     strokeWidth = 2.dp,
                     color = fg
@@ -608,12 +497,6 @@ private fun SyncTopBarPill(
                 SyncPhase.SYNCED, SyncPhase.LINKED_IDLE -> Icon(
                     Icons.Rounded.CloudDone,
                     contentDescription = "Synced with Google Sheets",
-                    tint = fg,
-                    modifier = Modifier.size(14.dp)
-                )
-                SyncPhase.AUTH_REQUIRED -> Icon(
-                    Icons.Rounded.WarningAmber,
-                    contentDescription = "Reconnect Google Sheets",
                     tint = fg,
                     modifier = Modifier.size(14.dp)
                 )
@@ -631,7 +514,7 @@ private fun SyncTopBarPill(
                 )
                 SyncPhase.DISCONNECTED -> Icon(
                     Icons.Rounded.CloudSync,
-                    contentDescription = "Connect Google Sheets",
+                    contentDescription = "Configure Google Sheets",
                     tint = fg,
                     modifier = Modifier.size(14.dp)
                 )

@@ -46,8 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ProductionOptions
 import com.example.data.ProductionRecord
+import com.example.sheets.SheetDesignConfig
 import com.example.sheets.SheetsSyncUiState
-import com.example.sheets.SyncMode
 import com.example.ui.ModelBuildStat
 import com.example.ui.ProductionSummary
 import com.example.ui.components.GoogleSheetSyncCard
@@ -64,7 +64,6 @@ fun SummaryDashboardScreen(
     summary: ProductionSummary,
     records: List<ProductionRecord>,
     syncState: SheetsSyncUiState,
-    onOpenSync: () -> Unit,
     onFilterByStatus: (String) -> Unit,
     onFilterByModel: (String) -> Unit,
     onEditRecord: (ProductionRecord) -> Unit,
@@ -73,9 +72,8 @@ fun SummaryDashboardScreen(
     onSaveAndUpdate: () -> Unit,
     onImportNow: () -> Unit,
     onOpenSheet: () -> Unit,
-    onSwitchSyncMode: (SyncMode) -> Unit,
     onSaveWebAppConfig: (webAppUrl: String, sheetUrlOrId: String, tabName: String) -> Unit,
-    onConnectGoogle: () -> Unit,
+    onDesignChange: (SheetDesignConfig) -> Unit,
     onCopyScriptSuccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -327,10 +325,8 @@ fun SummaryDashboardScreen(
                     onOpenSheet = onOpenSheet,
                     onToggleAutoSync = onToggleAutoSync,
                     onToggleAutoImport = onToggleAutoImport,
-                    onSwitchMode = onSwitchSyncMode,
                     onSaveWebAppConfig = onSaveWebAppConfig,
-                    onConnectGoogle = onConnectGoogle,
-                    onOpenFullSettings = onOpenSync,
+                    onDesignChange = onDesignChange,
                     onCopyScriptSuccess = onCopyScriptSuccess
                 )
             }

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -30,7 +29,6 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.TableView
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,10 +53,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.sheets.GoogleSheetsWebAppClient
+import com.example.sheets.SheetDesignConfig
 import com.example.sheets.SheetsSyncUiState
-import com.example.sheets.SyncMode
 import com.example.sheets.SyncPhase
 import com.example.ui.theme.LocalSheetColors
 import com.example.ui.theme.SheetPills
@@ -75,10 +72,8 @@ fun GoogleSheetSyncCard(
     onOpenSheet: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onToggleAutoImport: (Boolean) -> Unit,
-    onSwitchMode: (SyncMode) -> Unit,
     onSaveWebAppConfig: (webAppUrl: String, sheetUrlOrId: String, tabName: String) -> Unit,
-    onConnectGoogle: () -> Unit,
-    onOpenFullSettings: (() -> Unit)? = null,
+    onDesignChange: (SheetDesignConfig) -> Unit,
     onCopyScriptSuccess: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     defaultExpanded: Boolean = false
@@ -94,12 +89,7 @@ fun GoogleSheetSyncCard(
         label = "settings_chevron"
     )
 
-    val modeLabel = if (syncState.syncMode == SyncMode.WEB_APP) {
-        "Fixed Sheet & Web App"
-    } else {
-        "Google Account Sync"
-    }
-    val tabDisplay = syncState.sheetName.ifBlank { "UnitRecords" }
+    val tabDisplay = syncState.sheetName.ifBlank { GoogleSheetsWebAppClient.DEFAULT_SHEET_NAME }
     val savedText = formatSyncLine(
         prefix = "Last saved to Sheet:",
         emptyText = "Last saved to Sheet: Not saved yet",
@@ -162,7 +152,7 @@ fun GoogleSheetSyncCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "$modeLabel · Tab: $tabDisplay",
+                        text = "Fixed Sheet & Web App · Tab: $tabDisplay",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -238,52 +228,36 @@ fun GoogleSheetSyncCard(
                     border = BorderStroke(1.dp, SheetPills.IssueTint.content.copy(alpha = 0.2f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = SheetPills.IssueTint.content,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = errorMsg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SheetPills.IssueTint.content,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (syncState.syncMode == SyncMode.OAUTH) {
-                            OutlinedButton(
-                                onClick = {
-                                    settingsExpanded = true
-                                    onSwitchMode(SyncMode.WEB_APP)
-                                },
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .testTag("fallback_webapp_button")
-                            ) {
-                                Text(
-                                    text = "Use Fixed Sheet & Web App instead",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = SheetPills.IssueTint.content,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SheetPills.IssueTint.content,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
 
             // Primary full-width pill action: Save & Update N Record(s)
             Button(
-                onClick = onSaveAndUpdate,
+                onClick = {
+                    if (syncState.isReadyToSync) {
+                        onSaveAndUpdate()
+                    } else {
+                        settingsExpanded = true
+                    }
+                },
                 enabled = !syncState.isBusy,
                 shape = RoundedCornerShape(50),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
@@ -307,12 +281,10 @@ fun GoogleSheetSyncCard(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = when {
-                        syncState.isReadyToSync -> "Save & Update $recordCount Record(s)"
-                        syncState.syncMode == SyncMode.WEB_APP -> "Configure Fixed Sheet"
-                        syncState.isAuthorized -> "Choose or Create Google Sheet"
-                        syncState.spreadsheetId.isNotBlank() -> "Reconnect & Save $recordCount Record(s)"
-                        else -> "Connect Google Account"
+                    text = if (syncState.isReadyToSync) {
+                        "Save & Update $recordCount Record(s)"
+                    } else {
+                        "Configure Fixed Sheet"
                     },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -327,7 +299,13 @@ fun GoogleSheetSyncCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = onImportNow,
+                    onClick = {
+                        if (syncState.isReadyToSync) {
+                            onImportNow()
+                        } else {
+                            settingsExpanded = true
+                        }
+                    },
                     enabled = !syncState.isBusy,
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, sheetColors.gridLine),
@@ -420,29 +398,6 @@ fun GoogleSheetSyncCard(
                         .padding(top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Connection Mode Chips
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = syncState.syncMode == SyncMode.WEB_APP,
-                            onClick = { onSwitchMode(SyncMode.WEB_APP) },
-                            label = { Text("Fixed Sheet & Web App", fontSize = 12.sp, maxLines = 1) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("mode_webapp_chip")
-                        )
-                        FilterChip(
-                            selected = syncState.syncMode == SyncMode.OAUTH,
-                            onClick = { onSwitchMode(SyncMode.OAUTH) },
-                            label = { Text("Google Account", fontSize = 12.sp, maxLines = 1) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("mode_oauth_chip")
-                        )
-                    }
-
                     // Auto-save & Auto-import toggles
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -492,132 +447,79 @@ fun GoogleSheetSyncCard(
                         )
                     }
 
-                    if (syncState.syncMode == SyncMode.WEB_APP) {
-                        HorizontalDivider(color = sheetColors.gridLine.copy(alpha = 0.5f))
-                        Text(
-                            text = "Paste your deployed Google Apps Script Web App URL and optional Fixed Sheet URL/ID to save and import without OAuth setup.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = webAppUrlInput,
-                            onValueChange = { webAppUrlInput = it },
-                            label = { Text("Apps Script Web App URL") },
-                            placeholder = { Text("https://script.google.com/macros/s/.../exec") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("webapp_url_input")
-                        )
-                        OutlinedTextField(
-                            value = sheetUrlInput,
-                            onValueChange = { sheetUrlInput = it },
-                            label = { Text("Fixed Sheet URL or ID (optional)") },
-                            placeholder = { Text("https://docs.google.com/spreadsheets/d/...") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("fixed_sheet_url_input")
-                        )
-                        OutlinedTextField(
-                            value = tabNameInput,
-                            onValueChange = { tabNameInput = it },
-                            label = { Text("Sheet Tab Name") },
-                            placeholder = { Text("UnitRecords") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("fixed_sheet_tab_input")
-                        )
-                        Button(
-                            onClick = { onSaveWebAppConfig(webAppUrlInput, sheetUrlInput, tabNameInput) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("save_webapp_settings_button")
-                        ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Save Sheet Settings")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(GoogleSheetsWebAppClient.APPS_SCRIPT_TEMPLATE))
-                                onCopyScriptSuccess?.invoke()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("copy_apps_script_button")
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Copy Apps Script Code")
-                        }
-                    } else {
-                        HorizontalDivider(color = sheetColors.gridLine.copy(alpha = 0.5f))
-                        if (!syncState.isAuthorized) {
-                            Text(
-                                text = "Sign in with Google to authorize access to Google Sheets and Drive files created or selected in this app.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = onConnectGoogle,
-                                enabled = !syncState.isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("connect_google_account_button")
-                            ) {
-                                if (syncState.phase == SyncPhase.AUTHORIZING) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                } else {
-                                    Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    if (syncState.spreadsheetId.isNotBlank()) {
-                                        "Reconnect Google Account"
-                                    } else {
-                                        "Connect Google Account"
-                                    }
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = if (syncState.spreadsheetId.isNotBlank()) {
-                                    "Google Account connected · Linked to \"${syncState.spreadsheetTitle.ifBlank { syncState.sheetName }}\"."
-                                } else {
-                                    "Google Account connected. Create a new sheet or choose an existing one to start syncing."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SheetPills.Completed.content
-                            )
-                            if (onOpenFullSettings != null) {
-                                Button(
-                                    onClick = onOpenFullSettings,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("open_full_sheets_sync_button")
-                                ) {
-                                    Icon(Icons.Rounded.TableView, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        if (syncState.spreadsheetId.isNotBlank()) {
-                                            "Manage Linked Sheets"
-                                        } else {
-                                            "Create or Link Sheet"
-                                        }
-                                    )
-                                }
-                            }
-                        }
+                    HorizontalDivider(color = sheetColors.gridLine.copy(alpha = 0.5f))
+
+                    SheetDesignEditorSection(
+                        design = syncState.sheetDesign,
+                        onDesignChange = onDesignChange
+                    )
+
+                    HorizontalDivider(color = sheetColors.gridLine.copy(alpha = 0.5f))
+
+                    Text(
+                        text = "Paste your deployed Google Apps Script Web App URL and optional Fixed Sheet URL/ID to save and import records.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = webAppUrlInput,
+                        onValueChange = { webAppUrlInput = it },
+                        label = { Text("Apps Script Web App URL") },
+                        placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("webapp_url_input")
+                    )
+                    OutlinedTextField(
+                        value = sheetUrlInput,
+                        onValueChange = { sheetUrlInput = it },
+                        label = { Text("Fixed Sheet URL or ID (optional)") },
+                        placeholder = { Text("https://docs.google.com/spreadsheets/d/...") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fixed_sheet_url_input")
+                    )
+                    OutlinedTextField(
+                        value = tabNameInput,
+                        onValueChange = { tabNameInput = it },
+                        label = { Text("Sheet Tab Name") },
+                        placeholder = { Text("UnitRecords") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fixed_sheet_tab_input")
+                    )
+                    Button(
+                        onClick = { onSaveWebAppConfig(webAppUrlInput, sheetUrlInput, tabNameInput) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("save_webapp_settings_button")
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save Sheet Settings")
+                    }
+                    Text(
+                        text = "Applies your selected Google Sheet design (Standard, Extended, Compact, or Custom). If updating an older script, paste & redeploy a new version.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(GoogleSheetsWebAppClient.APPS_SCRIPT_TEMPLATE))
+                            onCopyScriptSuccess?.invoke()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("copy_apps_script_button")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy Apps Script Code")
                     }
                 }
             }

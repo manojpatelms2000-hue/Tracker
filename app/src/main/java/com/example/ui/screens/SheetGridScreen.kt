@@ -45,13 +45,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.data.ProductionOptions
 import com.example.data.ProductionRecord
+import com.example.sheets.ResolvedSheetDesign
+import com.example.sheets.SheetDesignConfig
 import com.example.sheets.SyncPhase
 import com.example.ui.components.DropdownPillChip
 import com.example.ui.components.FormulaBar
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalSheetColors
+import com.example.ui.theme.PillStyle
 import com.example.ui.theme.SheetPills
 
 private object GridDims {
@@ -64,6 +68,8 @@ private object GridDims {
     val BoardNoW = 114.dp
     val TuveW = 116.dp
     val UnitSlW = 116.dp
+    val WorkAuthW = 118.dp
+    val TenderNoW = 104.dp
     val CfgLabelW = 108.dp
     val CfgCheckW = 36.dp
     val OledW = 128.dp
@@ -77,8 +83,6 @@ private object GridDims {
 
     val LetterHeaderH = 22.dp
     val TitleHeaderH = 44.dp
-    val SubRowH = 33.dp
-    val DataRowH = SubRowH * 6 // 198.dp matching 6 Unit Configuration checkbox rows
     val EmptyRowH = 34.dp
 }
 
@@ -90,6 +94,7 @@ fun SheetGridScreen(
     knownModels: List<String>,
     knownBuilders: List<String>,
     syncPhase: SyncPhase,
+    sheetDesign: SheetDesignConfig = SheetDesignConfig(),
     onOpenSync: () -> Unit,
     onSelectRecord: (ProductionRecord) -> Unit,
     onEditRecord: (ProductionRecord) -> Unit,
@@ -99,6 +104,7 @@ fun SheetGridScreen(
     modifier: Modifier = Modifier
 ) {
     val sheetColors = LocalSheetColors.current
+    val resolvedDesign = sheetDesign.resolved()
     val horizontalScrollState = rememberScrollState()
     val selectedRecord = records.firstOrNull { it.id == selectedRecordId } ?: records.firstOrNull()
 
@@ -117,8 +123,11 @@ fun SheetGridScreen(
                 modifier = Modifier.weight(1f)
             )
         } else {
-            // Frozen Header Row (Letter Row + Peach Column Header Row)
-            SheetHeaderRow(horizontalScrollState = horizontalScrollState)
+            // Frozen Header Row (Letter Row + Styled Column Header Row)
+            SheetHeaderRow(
+                horizontalScrollState = horizontalScrollState,
+                design = resolvedDesign
+            )
 
             // Vertically scrollable grid with frozen SL NO column & synchronized horizontal scroll
             LazyColumn(
@@ -136,6 +145,7 @@ fun SheetGridScreen(
                         rowIndex = index,
                         record = record,
                         isSelected = isSelected,
+                        design = resolvedDesign,
                         knownModels = knownModels,
                         knownBuilders = knownBuilders,
                         horizontalScrollState = horizontalScrollState,
@@ -151,6 +161,7 @@ fun SheetGridScreen(
                     val displayRowNum = records.size + extraIdx + 1
                     EmptyTrailingSheetRow(
                         rowNumber = displayRowNum,
+                        design = resolvedDesign,
                         horizontalScrollState = horizontalScrollState,
                         onAddRow = onAddRow
                     )
@@ -169,18 +180,45 @@ fun SheetGridScreen(
 }
 
 @Composable
-private fun SheetHeaderRow(horizontalScrollState: ScrollState) {
+private fun SheetHeaderRow(
+    horizontalScrollState: ScrollState,
+    design: ResolvedSheetDesign
+) {
     val sheetColors = LocalSheetColors.current
+    val isDark = isSystemInDarkTheme()
+    val headerBg = if (isDark) design.headerPalette.darkBg else design.headerPalette.lightBg
+    val headerFg = if (isDark) design.headerPalette.darkFg else design.headerPalette.lightFg
+
+    val scrollableWidths = buildList {
+        add(GridDims.DateW)
+        add(GridDims.WorkOrderW)
+        add(GridDims.ModelW)
+        add(GridDims.QtyW)
+        add(GridDims.BoardNoW)
+        add(GridDims.TuveW)
+        add(GridDims.UnitSlW)
+        if (design.includeWorkAuth) add(GridDims.WorkAuthW)
+        if (design.includeTender) add(GridDims.TenderNoW)
+        add(GridDims.CfgLabelW)
+        add(GridDims.CfgCheckW)
+        add(GridDims.OledW)
+        add(GridDims.SensorW)
+        add(GridDims.OtherSpecW)
+        add(GridDims.BuildIssuesW)
+        add(GridDims.StatusW)
+        add(GridDims.BuiltByW)
+        add(GridDims.LocationW)
+        add(GridDims.RemarksW)
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        // Row of Excel/Google Sheet column letters: A..R
+        // Dynamic column letters: A..T (20 cols), A..S (19 cols), or A..R (18 cols)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(GridDims.LetterHeaderH)
                 .background(sheetColors.columnLetterBg)
         ) {
-            // Corner + Column A pinned
             HeaderLetterCell(text = "", width = GridDims.GutterW)
             HeaderLetterCell(text = "A", width = GridDims.SlNoW, strongEnd = true)
 
@@ -189,32 +227,19 @@ private fun SheetHeaderRow(horizontalScrollState: ScrollState) {
                     .weight(1f)
                     .horizontalScroll(horizontalScrollState)
             ) {
-                HeaderLetterCell("B", GridDims.DateW)
-                HeaderLetterCell("C", GridDims.WorkOrderW)
-                HeaderLetterCell("D", GridDims.ModelW)
-                HeaderLetterCell("E", GridDims.QtyW)
-                HeaderLetterCell("F", GridDims.BoardNoW)
-                HeaderLetterCell("G", GridDims.TuveW)
-                HeaderLetterCell("H", GridDims.UnitSlW)
-                HeaderLetterCell("I", GridDims.CfgLabelW)
-                HeaderLetterCell("J", GridDims.CfgCheckW)
-                HeaderLetterCell("K", GridDims.OledW)
-                HeaderLetterCell("L", GridDims.SensorW)
-                HeaderLetterCell("M", GridDims.OtherSpecW)
-                HeaderLetterCell("N", GridDims.BuildIssuesW)
-                HeaderLetterCell("O", GridDims.StatusW)
-                HeaderLetterCell("P", GridDims.BuiltByW)
-                HeaderLetterCell("Q", GridDims.LocationW)
-                HeaderLetterCell("R", GridDims.RemarksW)
+                scrollableWidths.forEachIndexed { idx, w ->
+                    val letter = ('B'.code + idx).toChar().toString()
+                    HeaderLetterCell(letter, w)
+                }
             }
         }
 
-        // Peach Google Sheet column title header row (matching reference screenshot)
+        // Styled Google Sheet column title header row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(GridDims.TitleHeaderH)
-                .background(sheetColors.headerBackground)
+                .background(headerBg)
         ) {
             Box(
                 modifier = Modifier
@@ -231,29 +256,35 @@ private fun SheetHeaderRow(horizontalScrollState: ScrollState) {
                     color = sheetColors.columnLetterText
                 )
             }
-            HeaderTitleCell("SL NO", GridDims.SlNoW, strongEnd = true)
+            HeaderTitleCell("SL NO", GridDims.SlNoW, textColor = headerFg, strongEnd = true)
 
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(horizontalScrollState)
             ) {
-                HeaderTitleCell("Date", GridDims.DateW)
-                HeaderTitleCell("Work Order", GridDims.WorkOrderW)
-                HeaderTitleCell("Model Name", GridDims.ModelW)
-                HeaderTitleCell("Qty", GridDims.QtyW)
-                HeaderTitleCell("BOARD NO", GridDims.BoardNoW)
-                HeaderTitleCell("TUVE SL NO", GridDims.TuveW)
-                HeaderTitleCell("Unit SL no", GridDims.UnitSlW)
-                HeaderTitleCell("Unit\nConfiguration", GridDims.CfgLabelW + GridDims.CfgCheckW)
-                HeaderTitleCell("OLED\nSpecification", GridDims.OledW)
-                HeaderTitleCell("Sensor\nSpecification", GridDims.SensorW)
-                HeaderTitleCell("Other\nspecification", GridDims.OtherSpecW)
-                HeaderTitleCell("Build Issues", GridDims.BuildIssuesW)
-                HeaderTitleCell("Status", GridDims.StatusW)
-                HeaderTitleCell("Unit Build\nby", GridDims.BuiltByW)
-                HeaderTitleCell("Unit\nLocation", GridDims.LocationW)
-                HeaderTitleCell("Remarks", GridDims.RemarksW)
+                HeaderTitleCell("Date", GridDims.DateW, textColor = headerFg)
+                HeaderTitleCell("Work Order", GridDims.WorkOrderW, textColor = headerFg)
+                HeaderTitleCell("Model Name", GridDims.ModelW, textColor = headerFg)
+                HeaderTitleCell("Qty", GridDims.QtyW, textColor = headerFg)
+                HeaderTitleCell("BOARD NO", GridDims.BoardNoW, textColor = headerFg)
+                HeaderTitleCell("TUVE SL NO", GridDims.TuveW, textColor = headerFg)
+                HeaderTitleCell("Unit SL no", GridDims.UnitSlW, textColor = headerFg)
+                if (design.includeWorkAuth) {
+                    HeaderTitleCell("Work Auth\nNo", GridDims.WorkAuthW, textColor = headerFg)
+                }
+                if (design.includeTender) {
+                    HeaderTitleCell("Tender No.", GridDims.TenderNoW, textColor = headerFg)
+                }
+                HeaderTitleCell("Unit\nConfiguration", GridDims.CfgLabelW + GridDims.CfgCheckW, textColor = headerFg)
+                HeaderTitleCell("OLED\nSpecification", GridDims.OledW, textColor = headerFg)
+                HeaderTitleCell("Sensor\nSpecification", GridDims.SensorW, textColor = headerFg)
+                HeaderTitleCell("Other\nspecification", GridDims.OtherSpecW, textColor = headerFg)
+                HeaderTitleCell("Build Issues", GridDims.BuildIssuesW, textColor = headerFg)
+                HeaderTitleCell("Status", GridDims.StatusW, textColor = headerFg)
+                HeaderTitleCell("Unit Build\nby", GridDims.BuiltByW, textColor = headerFg)
+                HeaderTitleCell("Unit\nLocation", GridDims.LocationW, textColor = headerFg)
+                HeaderTitleCell("Remarks", GridDims.RemarksW, textColor = headerFg)
             }
         }
     }
@@ -292,6 +323,7 @@ private fun HeaderLetterCell(
 private fun HeaderTitleCell(
     text: String,
     width: Dp,
+    textColor: Color = LocalSheetColors.current.headerText,
     strongEnd: Boolean = false
 ) {
     val sheetColors = LocalSheetColors.current
@@ -308,7 +340,7 @@ private fun HeaderTitleCell(
     ) {
         Text(
             text = text,
-            color = sheetColors.headerText,
+            color = textColor,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
@@ -324,6 +356,7 @@ private fun SheetDataRow(
     rowIndex: Int,
     record: ProductionRecord,
     isSelected: Boolean,
+    design: ResolvedSheetDesign,
     knownModels: List<String>,
     knownBuilders: List<String>,
     horizontalScrollState: ScrollState,
@@ -334,11 +367,16 @@ private fun SheetDataRow(
     val sheetColors = LocalSheetColors.current
     val rowBg = if (rowIndex % 2 == 0) sheetColors.cellBackground else sheetColors.cellAltBackground
     val selectionTint = if (isSelected) sheetColors.selectionBorder.copy(alpha = 0.04f) else Color.Transparent
+    val subRowH = design.rowDensity.appSubRowHeightDp.dp
+    val dataRowH = subRowH * design.configRowCount
+    val plainPillStyle = PillStyle(sheetColors.cellAltBackground, sheetColors.cellText)
+    fun pillStyle(styled: (String) -> PillStyle): (String) -> PillStyle =
+        if (design.useColoredPills) styled else { _ -> plainPillStyle }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(GridDims.DataRowH)
+            .height(dataRowH)
             .background(rowBg)
             .background(selectionTint)
             .testTag("sheet_row_${record.slNo}")
@@ -397,12 +435,12 @@ private fun SheetDataRow(
                 isBold = true,
                 onClick = { onSelect(); onEdit() }
             )
-            // D: Model Name (Dropdown Pill)
+            // Model Name (Dropdown Pill)
             GridCellContainer(width = GridDims.ModelW, onClick = onSelect) {
                 DropdownPillChip(
                     selectedValue = record.modelName,
                     options = knownModels,
-                    styleFor = SheetPills::forModel,
+                    styleFor = pillStyle(SheetPills::forModel),
                     onSelected = { newVal ->
                         onQuickUpdate { it.copy(modelName = newVal) }
                     },
@@ -410,7 +448,7 @@ private fun SheetDataRow(
                     placeholder = "Model"
                 )
             }
-            // E: Qty
+            // Qty
             GridTextCell(
                 text = record.qty.toString(),
                 width = GridDims.QtyW,
@@ -418,13 +456,15 @@ private fun SheetDataRow(
                 isBold = true,
                 onClick = { onSelect(); onEdit() }
             )
-            // F: BOARD NO (5 sub-lines with hairline separators matching image)
+            // BOARD NO (5 or 6 sub-lines matching active design)
             SubLineListCell(
                 lines = record.boardList(),
                 width = GridDims.BoardNoW,
+                visibleSlots = design.configRowCount,
+                subRowHeight = subRowH,
                 onClick = { onSelect(); onEdit() }
             )
-            // G: TUVE SL NO (multiline mono list)
+            // TUVE SL NO (multiline mono list)
             Box(
                 modifier = Modifier
                     .width(GridDims.TuveW)
@@ -446,7 +486,7 @@ private fun SheetDataRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            // H: Unit SL no
+            // Unit SL no
             GridTextCell(
                 text = record.unitSlNo.ifBlank { "—" },
                 width = GridDims.UnitSlW,
@@ -454,7 +494,27 @@ private fun SheetDataRow(
                 fontSize = 10.5f,
                 onClick = { onSelect(); onEdit() }
             )
-            // I–J: Unit Configuration 5-row checkbox matrix
+            // Optional Work Authorization No
+            if (design.includeWorkAuth) {
+                GridTextCell(
+                    text = record.workAuthNo.ifBlank { "—" },
+                    width = GridDims.WorkAuthW,
+                    isMono = true,
+                    fontSize = 10.5f,
+                    onClick = { onSelect(); onEdit() }
+                )
+            }
+            // Optional Tender No.
+            if (design.includeTender) {
+                GridTextCell(
+                    text = record.tenderNo.ifBlank { "—" },
+                    width = GridDims.TenderNoW,
+                    isMono = true,
+                    fontSize = 10.5f,
+                    onClick = { onSelect(); onEdit() }
+                )
+            }
+            // Unit Configuration checkbox matrix (5 or 6 rows)
             Column(
                 modifier = Modifier
                     .width(GridDims.CfgLabelW + GridDims.CfgCheckW)
@@ -463,24 +523,29 @@ private fun SheetDataRow(
                 ConfigMatrixRow(
                     label = "Recording",
                     checked = record.cfgRecording,
+                    rowHeight = subRowH,
                     onToggle = {
                         onSelect()
                         onQuickUpdate { it.copy(cfgRecording = !it.cfgRecording) }
                     },
                     testTag = "cfg_recording_${record.slNo}"
                 )
-                ConfigMatrixRow(
-                    label = "Non Recording",
-                    checked = record.cfgNonRecording,
-                    onToggle = {
-                        onSelect()
-                        onQuickUpdate { it.copy(cfgNonRecording = !it.cfgNonRecording) }
-                    },
-                    testTag = "cfg_non_recording_${record.slNo}"
-                )
+                if (design.includeNonRecording) {
+                    ConfigMatrixRow(
+                        label = "Non Recording",
+                        checked = record.cfgNonRecording,
+                        rowHeight = subRowH,
+                        onToggle = {
+                            onSelect()
+                            onQuickUpdate { it.copy(cfgNonRecording = !it.cfgNonRecording) }
+                        },
+                        testTag = "cfg_non_recording_${record.slNo}"
+                    )
+                }
                 ConfigMatrixRow(
                     label = "Laser",
                     checked = record.cfgLaser,
+                    rowHeight = subRowH,
                     onToggle = {
                         onSelect()
                         onQuickUpdate { it.copy(cfgLaser = !it.cfgLaser) }
@@ -490,6 +555,7 @@ private fun SheetDataRow(
                 ConfigMatrixRow(
                     label = "LRF",
                     checked = record.cfgLrf,
+                    rowHeight = subRowH,
                     onToggle = {
                         onSelect()
                         onQuickUpdate { it.copy(cfgLrf = !it.cfgLrf) }
@@ -499,6 +565,7 @@ private fun SheetDataRow(
                 ConfigMatrixRow(
                     label = "12 Pin LEMO",
                     checked = record.cfg12PinLemo,
+                    rowHeight = subRowH,
                     onToggle = {
                         onSelect()
                         onQuickUpdate { it.copy(cfg12PinLemo = !it.cfg12PinLemo) }
@@ -508,6 +575,7 @@ private fun SheetDataRow(
                 ConfigMatrixRow(
                     label = "16 Pin LEMO",
                     checked = record.cfg16PinLemo,
+                    rowHeight = subRowH,
                     onToggle = {
                         onSelect()
                         onQuickUpdate { it.copy(cfg16PinLemo = !it.cfg16PinLemo) }
@@ -515,12 +583,12 @@ private fun SheetDataRow(
                     testTag = "cfg_16pin_${record.slNo}"
                 )
             }
-            // K: OLED Specification (Dropdown Pill)
+            // OLED Specification (Dropdown Pill)
             GridCellContainer(width = GridDims.OledW, onClick = onSelect) {
                 DropdownPillChip(
                     selectedValue = record.oledSpec,
                     options = ProductionOptions.oledSpecs,
-                    styleFor = SheetPills::forOled,
+                    styleFor = pillStyle(SheetPills::forOled),
                     onSelected = { newVal ->
                         onQuickUpdate { it.copy(oledSpec = newVal) }
                     },
@@ -528,12 +596,12 @@ private fun SheetDataRow(
                     placeholder = "OLED"
                 )
             }
-            // L: Sensor Specification (Dropdown Pill)
+            // Sensor Specification (Dropdown Pill)
             GridCellContainer(width = GridDims.SensorW, onClick = onSelect) {
                 DropdownPillChip(
                     selectedValue = record.sensorSpec,
                     options = ProductionOptions.sensorSpecs,
-                    styleFor = SheetPills::forSensor,
+                    styleFor = pillStyle(SheetPills::forSensor),
                     onSelected = { newVal ->
                         onQuickUpdate { it.copy(sensorSpec = newVal) }
                     },
@@ -541,21 +609,21 @@ private fun SheetDataRow(
                     placeholder = "Sensor"
                 )
             }
-            // M: Other specification
+            // Other specification
             GridTextCell(
                 text = record.otherSpec,
                 width = GridDims.OtherSpecW,
                 align = TextAlign.Start,
                 onClick = { onSelect(); onEdit() }
             )
-            // N: Build Issues
+            // Build Issues
             val hasIssue = record.buildIssues.isNotBlank()
             Box(
                 modifier = Modifier
                     .width(GridDims.BuildIssuesW)
                     .fillMaxHeight()
                     .background(
-                        if (hasIssue) SheetPills.IssueTint.background.copy(alpha = 0.55f)
+                        if (hasIssue && design.useColoredPills) SheetPills.IssueTint.background.copy(alpha = 0.55f)
                         else Color.Transparent
                     )
                     .border(0.5.dp, sheetColors.gridLine)
@@ -566,17 +634,17 @@ private fun SheetDataRow(
                 Text(
                     text = record.buildIssues,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (hasIssue) SheetPills.IssueTint.content else sheetColors.cellText,
+                    color = if (hasIssue && design.useColoredPills) SheetPills.IssueTint.content else sheetColors.cellText,
                     maxLines = 6,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            // O: Status (Dropdown Pill)
+            // Status (Dropdown Pill)
             GridCellContainer(width = GridDims.StatusW, onClick = onSelect) {
                 DropdownPillChip(
                     selectedValue = record.status,
                     options = ProductionOptions.statuses,
-                    styleFor = SheetPills::forStatus,
+                    styleFor = pillStyle(SheetPills::forStatus),
                     onSelected = { newVal ->
                         onQuickUpdate { it.copy(status = newVal) }
                     },
@@ -584,12 +652,12 @@ private fun SheetDataRow(
                     placeholder = "Status"
                 )
             }
-            // P: Unit Build by (Dropdown Pill)
+            // Unit Build by (Dropdown Pill)
             GridCellContainer(width = GridDims.BuiltByW, onClick = onSelect) {
                 DropdownPillChip(
                     selectedValue = record.builtBy,
                     options = knownBuilders,
-                    styleFor = SheetPills::forBuilder,
+                    styleFor = pillStyle(SheetPills::forBuilder),
                     onSelected = { newVal ->
                         onQuickUpdate { it.copy(builtBy = newVal) }
                     },
@@ -597,12 +665,12 @@ private fun SheetDataRow(
                     placeholder = "Builder"
                 )
             }
-            // Q: Unit Location (Dropdown Pill)
+            // Unit Location (Dropdown Pill)
             GridCellContainer(width = GridDims.LocationW, onClick = onSelect) {
                 DropdownPillChip(
                     selectedValue = record.location,
                     options = ProductionOptions.locations,
-                    styleFor = SheetPills::forLocation,
+                    styleFor = pillStyle(SheetPills::forLocation),
                     onSelected = { newVal ->
                         onQuickUpdate { it.copy(location = newVal) }
                     },
@@ -610,7 +678,7 @@ private fun SheetDataRow(
                     placeholder = "Location"
                 )
             }
-            // R: Remarks
+            // Remarks
             GridTextCell(
                 text = record.remarks,
                 width = GridDims.RemarksW,
@@ -625,6 +693,8 @@ private fun SheetDataRow(
 private fun SubLineListCell(
     lines: List<String>,
     width: Dp,
+    visibleSlots: Int,
+    subRowHeight: Dp,
     onClick: () -> Unit
 ) {
     val sheetColors = LocalSheetColors.current
@@ -635,7 +705,6 @@ private fun SubLineListCell(
             .border(0.5.dp, sheetColors.gridLine)
             .clickable(onClick = onClick)
     ) {
-        val visibleSlots = 6
         for (slot in 0 until visibleSlots) {
             val text = if (slot == visibleSlots - 1 && lines.size > visibleSlots) {
                 "+${lines.size - (visibleSlots - 1)} more"
@@ -645,7 +714,7 @@ private fun SubLineListCell(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(GridDims.SubRowH)
+                    .height(subRowHeight)
                     .border(0.5.dp, sheetColors.gridLine.copy(alpha = 0.65f))
                     .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center
@@ -667,6 +736,7 @@ private fun SubLineListCell(
 private fun ConfigMatrixRow(
     label: String,
     checked: Boolean,
+    rowHeight: Dp,
     onToggle: () -> Unit,
     testTag: String
 ) {
@@ -674,7 +744,7 @@ private fun ConfigMatrixRow(
     Row(
         modifier = Modifier
             .width(GridDims.CfgLabelW + GridDims.CfgCheckW)
-            .height(GridDims.SubRowH)
+            .height(rowHeight)
             .background(if (checked) sheetColors.selectionBorder.copy(alpha = 0.06f) else Color.Transparent)
             .clickable(onClick = onToggle)
             .testTag(testTag),
@@ -778,17 +848,32 @@ private fun GridTextCell(
 @Composable
 private fun EmptyTrailingSheetRow(
     rowNumber: Int,
+    design: ResolvedSheetDesign,
     horizontalScrollState: ScrollState,
     onAddRow: () -> Unit
 ) {
     val sheetColors = LocalSheetColors.current
-    val widths = listOf(
-        GridDims.DateW, GridDims.WorkOrderW, GridDims.ModelW, GridDims.QtyW,
-        GridDims.BoardNoW, GridDims.TuveW, GridDims.UnitSlW,
-        GridDims.CfgLabelW, GridDims.CfgCheckW, GridDims.OledW,
-        GridDims.SensorW, GridDims.OtherSpecW, GridDims.BuildIssuesW, GridDims.StatusW,
-        GridDims.BuiltByW, GridDims.LocationW, GridDims.RemarksW
-    )
+    val widths = buildList {
+        add(GridDims.DateW)
+        add(GridDims.WorkOrderW)
+        add(GridDims.ModelW)
+        add(GridDims.QtyW)
+        add(GridDims.BoardNoW)
+        add(GridDims.TuveW)
+        add(GridDims.UnitSlW)
+        if (design.includeWorkAuth) add(GridDims.WorkAuthW)
+        if (design.includeTender) add(GridDims.TenderNoW)
+        add(GridDims.CfgLabelW)
+        add(GridDims.CfgCheckW)
+        add(GridDims.OledW)
+        add(GridDims.SensorW)
+        add(GridDims.OtherSpecW)
+        add(GridDims.BuildIssuesW)
+        add(GridDims.StatusW)
+        add(GridDims.BuiltByW)
+        add(GridDims.LocationW)
+        add(GridDims.RemarksW)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -844,8 +929,7 @@ private fun SheetTabStrip(
     val sheetColors = LocalSheetColors.current
     val (syncText, syncColor) = when (syncPhase) {
         SyncPhase.SYNCED, SyncPhase.LINKED_IDLE -> "Synced" to MaterialTheme.colorScheme.primary
-        SyncPhase.SYNCING, SyncPhase.PENDING_PUSH, SyncPhase.AUTHORIZING -> "Syncing…" to MaterialTheme.colorScheme.secondary
-        SyncPhase.AUTH_REQUIRED -> "Reconnect" to SheetPills.Wip.content
+        SyncPhase.SYNCING, SyncPhase.PENDING_PUSH -> "Syncing…" to MaterialTheme.colorScheme.secondary
         SyncPhase.ERROR -> "Sync error" to SheetPills.IssueTint.content
         SyncPhase.DISCONNECTED -> "Connect" to sheetColors.cellMutedText
     }
