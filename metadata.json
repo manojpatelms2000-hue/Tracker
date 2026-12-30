@@ -1,0 +1,6 @@
+{
+  "name": "Trials build tracker",
+  "description": "Production line status tracker with Google Sheet grid layout, barcode scanning, and real-time cloud synchronization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

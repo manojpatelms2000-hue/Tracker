@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Trials build tracker</string>
+    <string name="subtitle_local_sync">Live sync &amp; automatic import with Google Sheets</string>
+    <string name="action_add_row">New Row</string>
+    <string name="action_search_placeholder">Search WO, Model, TUVE, Unit SL…</string>
+    <string name="empty_title">No production records yet</string>
+    <string name="empty_body">Tap New Row to add a work order or connect Google Sheets for automatic import.</string>
+    <string name="filter_empty_title">No matching rows</string>
+    <string name="filter_empty_body">Try clearing your search or status filters to see all production orders.</string>
+    <string name="clear_filters">Clear filters</string>
+    <string name="cd_edit_row">Edit row</string>
+    <string name="cd_delete_row">Delete row</string>
+    <string name="cd_duplicate_row">Duplicate row</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_toggle_config">Toggle unit configuration option</string>
+    <string name="cd_close">Close</string>
+</resources>
