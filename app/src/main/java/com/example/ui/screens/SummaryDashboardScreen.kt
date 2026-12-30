@@ -22,21 +22,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.HourglassTop
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -55,9 +47,10 @@ import androidx.compose.ui.unit.sp
 import com.example.data.ProductionOptions
 import com.example.data.ProductionRecord
 import com.example.sheets.SheetsSyncUiState
-import com.example.sheets.SyncPhase
+import com.example.sheets.SyncMode
 import com.example.ui.ModelBuildStat
 import com.example.ui.ProductionSummary
+import com.example.ui.components.GoogleSheetSyncCard
 import com.example.ui.components.StaticPillBadge
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalSheetColors
@@ -77,7 +70,13 @@ fun SummaryDashboardScreen(
     onEditRecord: (ProductionRecord) -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onToggleAutoImport: (Boolean) -> Unit,
+    onSaveAndUpdate: () -> Unit,
     onImportNow: () -> Unit,
+    onOpenSheet: () -> Unit,
+    onSwitchSyncMode: (SyncMode) -> Unit,
+    onSaveWebAppConfig: (webAppUrl: String, sheetUrlOrId: String, tabName: String) -> Unit,
+    onConnectGoogle: () -> Unit,
+    onCopyScriptSuccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val sheetColors = LocalSheetColors.current
@@ -318,141 +317,22 @@ fun SummaryDashboardScreen(
                 }
             }
 
-            // Google Sheets live sync & automatic import Card
+            // Save & Update Google Sheet card
             item {
-                val syncTitle = when (syncState.phase) {
-                    SyncPhase.SYNCED, SyncPhase.LINKED_IDLE -> "Google Sheets Connected"
-                    SyncPhase.SYNCING, SyncPhase.PENDING_PUSH -> "Saving to Google Sheets…"
-                    SyncPhase.AUTHORIZING -> "Connecting to Google Sheets…"
-                    SyncPhase.AUTH_REQUIRED -> "Google Sheets Reconnect Needed"
-                    SyncPhase.ERROR -> "Google Sheets Sync Issue"
-                    SyncPhase.DISCONNECTED -> "Google Sheets Not Connected"
-                }
-                val syncSubtitle = when {
-                    syncState.isLinked -> "Sheet: ${syncState.spreadsheetTitle.ifBlank { "Production Sheet" }} • Auto-save ${if (syncState.autoSyncEnabled) "ON" else "OFF"} • Auto-import ${if (syncState.autoImportEnabled) "ON" else "OFF"}"
-                    else -> "Connect your Google account to automatically save and import rows from Google Sheets."
-                }
-                val syncIcon = when (syncState.phase) {
-                    SyncPhase.SYNCED, SyncPhase.LINKED_IDLE -> Icons.Rounded.CloudDone
-                    SyncPhase.SYNCING, SyncPhase.PENDING_PUSH, SyncPhase.AUTHORIZING -> Icons.Rounded.CloudSync
-                    else -> Icons.Rounded.CloudOff
-                }
-                val syncTint = when (syncState.phase) {
-                    SyncPhase.SYNCED, SyncPhase.LINKED_IDLE -> MaterialTheme.colorScheme.primary
-                    SyncPhase.SYNCING, SyncPhase.PENDING_PUSH -> MaterialTheme.colorScheme.secondary
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, sheetColors.gridLine)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = syncIcon,
-                                contentDescription = null,
-                                tint = syncTint,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = syncTitle,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = syncSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = sheetColors.gridLine.copy(alpha = 0.6f))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Automatic save to Google Sheets",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "Saves edits automatically & when leaving the app",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = syncState.autoSyncEnabled,
-                                onCheckedChange = onToggleAutoSync,
-                                modifier = Modifier.testTag("summary_auto_save_switch")
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Automatic import from Google Sheets",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "Imports sheet updates on open & every 20s",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = syncState.autoImportEnabled,
-                                onCheckedChange = onToggleAutoImport,
-                                modifier = Modifier.testTag("summary_auto_import_switch")
-                            )
-                        }
-                        Button(
-                            onClick = onOpenSync,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("summary_sync_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.CloudSync,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (syncState.isLinked) "Manage Google Sheets Sync" else "Connect Google Sheets")
-                        }
-                        OutlinedButton(
-                            onClick = onImportNow,
-                            enabled = !syncState.isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("summary_import_sheets_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Import Latest from Google Sheets")
-                        }
-                    }
-                }
+                GoogleSheetSyncCard(
+                    syncState = syncState,
+                    recordCount = records.size,
+                    onSaveAndUpdate = onSaveAndUpdate,
+                    onImportNow = onImportNow,
+                    onOpenSheet = onOpenSheet,
+                    onToggleAutoSync = onToggleAutoSync,
+                    onToggleAutoImport = onToggleAutoImport,
+                    onSwitchMode = onSwitchSyncMode,
+                    onSaveWebAppConfig = onSaveWebAppConfig,
+                    onConnectGoogle = onConnectGoogle,
+                    onOpenFullSettings = onOpenSync,
+                    onCopyScriptSuccess = onCopyScriptSuccess
+                )
             }
         }
     }

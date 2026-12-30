@@ -8,6 +8,10 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Task
 import kotlin.coroutines.resume
@@ -35,6 +39,39 @@ object SheetsAuthManager {
 
     fun clearInMemoryToken() {
         cachedAccessToken = null
+    }
+
+    fun isPlayServicesAvailable(context: Context): Boolean {
+        val status = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+        return status == ConnectionResult.SUCCESS
+    }
+
+    fun describeAuthError(error: Throwable): String {
+        if (error is ApiException) {
+            return when (error.statusCode) {
+                CommonStatusCodes.DEVELOPER_ERROR ->
+                    "Google Account OAuth doesn't match this APK's signing key (code 10). Add this build's SHA-1 in Google Cloud Console, or use Fixed Sheet & Web App mode."
+                CommonStatusCodes.NETWORK_ERROR ->
+                    "Network error while connecting to Google Account. Check your internet connection and try again."
+                CommonStatusCodes.SIGN_IN_REQUIRED ->
+                    "Please sign in to a Google Account on this device and try again."
+                CommonStatusCodes.TIMEOUT ->
+                    "Google authorization timed out. Please try again."
+                CommonStatusCodes.API_NOT_CONNECTED,
+                CommonStatusCodes.SERVICE_VERSION_UPDATE_REQUIRED ->
+                    "Google Play Services needs to be updated to connect your Google Account."
+                CommonStatusCodes.CANCELED ->
+                    "Google Account connection was canceled."
+                12500 ->
+                    "Google sign-in failed (code 12500). Check OAuth consent screen test users and signing SHA-1, or use Fixed Sheet & Web App mode."
+                12501 ->
+                    "Google Account selection was canceled."
+                else ->
+                    "Google sign-in failed (code ${error.statusCode}: ${CommonStatusCodes.getStatusCodeString(error.statusCode)}). You can also use Fixed Sheet & Web App mode."
+            }
+        }
+        return error.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: "Google Account connection failed. Try again or use Fixed Sheet & Web App mode."
     }
 
     suspend fun authorize(activity: Activity): AuthorizationResult {

@@ -62,7 +62,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.sheets.SheetsSyncUiState
+import com.example.sheets.SyncMode
 import com.example.sheets.SyncPhase
+import com.example.ui.components.GoogleSheetSyncCard
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalSheetColors
 import com.example.ui.theme.SheetPills
@@ -82,6 +84,9 @@ fun GoogleSheetsSyncSheet(
     onRefreshDriveFiles: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onToggleAutoImport: (Boolean) -> Unit,
+    onSwitchMode: (SyncMode) -> Unit,
+    onSaveWebAppConfig: (webAppUrl: String, sheetUrlOrId: String, tabName: String) -> Unit,
+    onCopyScriptSuccess: () -> Unit,
     onPushNow: () -> Unit,
     onPullNow: () -> Unit,
     onOpenInSheets: () -> Unit,
@@ -142,235 +147,53 @@ fun GoogleSheetsSyncSheet(
                 }
             }
 
-            // Live status banner
-            SyncStatusBanner(syncState = syncState)
-
-            // Error banner if present
-            syncState.lastError?.let { errorMsg ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = SheetPills.IssueTint.background.copy(alpha = 0.75f),
-                    border = BorderStroke(1.dp, SheetPills.IssueTint.content.copy(alpha = 0.2f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = SheetPills.IssueTint.content,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = errorMsg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SheetPills.IssueTint.content,
-                            modifier = Modifier.weight(1f)
-                        )
+            // Primary Save & Update Google Sheet card matching the requested layout
+            GoogleSheetSyncCard(
+                syncState = syncState,
+                recordCount = recordCount,
+                onSaveAndUpdate = {
+                    when {
+                        syncState.isReadyToSync -> onPushNow()
+                        syncState.syncMode == SyncMode.OAUTH && !syncState.isAuthorized -> onConnectGoogle()
                     }
-                }
-            }
-
-            // Step 1: Connect Google Account if not authorized
-            if (!syncState.isAuthorized) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, sheetColors.gridLine),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = if (syncState.isLinked) {
-                                "Reconnect Google Sheets Access"
-                            } else {
-                                "Connect Your Google Account"
-                            },
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = if (syncState.isLinked) {
-                                "Your linked sheet \"${syncState.spreadsheetTitle}\" is saved. Authorize Google Sheets to resume live two-way sync."
-                            } else {
-                                "Authorize access to Google Sheets and Drive files created or chosen by Trials build tracker. OAuth tokens stay strictly in memory."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = onConnectGoogle,
-                            enabled = !syncState.isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("connect_google_sheets_button")
-                        ) {
-                            if (syncState.phase == SyncPhase.AUTHORIZING) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            } else {
-                                Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (syncState.isLinked) "Reconnect Google Sheets" else "Authorize Google Sheets")
-                        }
+                },
+                onImportNow = {
+                    when {
+                        syncState.isReadyToSync -> onPullNow()
+                        syncState.syncMode == SyncMode.OAUTH && !syncState.isAuthorized -> onConnectGoogle()
                     }
-                }
-            }
+                },
+                onOpenSheet = onOpenInSheets,
+                onToggleAutoSync = onToggleAutoSync,
+                onToggleAutoImport = onToggleAutoImport,
+                onSwitchMode = onSwitchMode,
+                onSaveWebAppConfig = onSaveWebAppConfig,
+                onConnectGoogle = onConnectGoogle,
+                onCopyScriptSuccess = onCopyScriptSuccess,
+                defaultExpanded = !syncState.isReadyToSync
+            )
 
-            // Linked Sheet Controls
+            // Disconnect button when linked in either mode
             if (syncState.isLinked) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
+                TextButton(
+                    onClick = onDisconnect,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .testTag("disconnect_sheets_button")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.TableView,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = syncState.spreadsheetTitle.ifBlank { "Linked Google Sheet" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Tab: ${syncState.sheetName} • $recordCount rows",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(
-                                onClick = onOpenInSheets,
-                                modifier = Modifier.testTag("open_in_sheets_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = "Open in Google Sheets",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Automatic save to Google Sheets",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "Saves edits automatically & on exit",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = syncState.autoSyncEnabled,
-                                onCheckedChange = onToggleAutoSync,
-                                modifier = Modifier.testTag("auto_sync_switch")
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Automatic import from Google Sheets",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "Imports new & updated rows on open & every 20s",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = syncState.autoImportEnabled,
-                                onCheckedChange = onToggleAutoImport,
-                                modifier = Modifier.testTag("auto_import_switch")
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = onPushNow,
-                                enabled = syncState.isAuthorized && !syncState.isBusy,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("sync_push_now_button")
-                            ) {
-                                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Save Now")
-                            }
-                            OutlinedButton(
-                                onClick = onPullNow,
-                                enabled = syncState.isAuthorized && !syncState.isBusy,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("sync_pull_now_button")
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Import Now")
-                            }
-                        }
-
-                        TextButton(
-                            onClick = onDisconnect,
-                            modifier = Modifier
-                                .align(Alignment.End)
-                                .testTag("disconnect_sheets_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.LinkOff,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("Disconnect Sheet", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
+                    Icon(
+                        Icons.Rounded.LinkOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Disconnect Sheet", color = MaterialTheme.colorScheme.error)
                 }
             }
 
-            // Create or link a spreadsheet when authorized
-            if (syncState.isAuthorized) {
+            // Create or link a spreadsheet when authorized in OAuth mode
+            if (syncState.syncMode == SyncMode.OAUTH && syncState.isAuthorized) {
                 HorizontalDivider(color = sheetColors.gridLine)
 
                 Text(

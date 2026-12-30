@@ -85,6 +85,7 @@ import com.example.data.ProductionRepository
 import com.example.sheets.SheetsAuthManager
 import com.example.sheets.SheetsAuthManager.findActivity
 import com.example.sheets.SheetsPreferences
+import com.example.sheets.SyncMode
 import com.example.sheets.SyncPhase
 import com.example.ui.AppTab
 import com.example.ui.ProductionViewModel
@@ -179,23 +180,46 @@ fun LineSheetApp(viewModel: ProductionViewModel) {
                 val token = result?.accessToken
                 if (!token.isNullOrBlank()) {
                     viewModel.onAuthorizationGranted(token)
+                    if (syncState.spreadsheetId.isBlank()) {
+                        showSyncSheet = true
+                    }
+                    viewModel.postMessage("Google Account connected")
                 } else {
-                    viewModel.onAuthorizationFailed("Google did not return an access token.")
+                    val msg = "Google did not return an access token. Please try again."
+                    viewModel.onAuthorizationFailed(msg)
+                    viewModel.postMessage(msg)
                 }
             } catch (e: ApiException) {
-                viewModel.onAuthorizationFailed("Google authorization error (${e.statusCode}).")
+                val msg = SheetsAuthManager.describeAuthError(e)
+                viewModel.onAuthorizationFailed(msg)
+                viewModel.postMessage(msg)
             } catch (e: Exception) {
-                viewModel.onAuthorizationFailed(e.localizedMessage ?: "Authorization failed.")
+                val msg = SheetsAuthManager.describeAuthError(e)
+                viewModel.onAuthorizationFailed(msg)
+                viewModel.postMessage(msg)
             }
-        } else {
+        } else if (activityResult.resultCode == Activity.RESULT_CANCELED) {
             viewModel.setAuthorizing(false)
+            viewModel.postMessage("Google Account connection canceled")
+        } else {
+            val msg = "Google authorization did not return a response."
+            viewModel.onAuthorizationFailed(msg)
+            viewModel.postMessage(msg)
         }
     }
 
     fun startGoogleSheetsAuth() {
         val activity = context.findActivity()
         if (activity == null) {
-            viewModel.onAuthorizationFailed("Unable to launch Google authorization without an Activity.")
+            val msg = "Unable to launch Google authorization without an Activity."
+            viewModel.onAuthorizationFailed(msg)
+            viewModel.postMessage(msg)
+            return
+        }
+        if (!SheetsAuthManager.isPlayServicesAvailable(context)) {
+            val msg = "Google Play Services is unavailable on this device. Use Fixed Sheet & Web App mode instead."
+            viewModel.onAuthorizationFailed(msg)
+            viewModel.postMessage(msg)
             return
         }
         viewModel.setAuthorizing(true)
@@ -210,18 +234,22 @@ fun LineSheetApp(viewModel: ProductionViewModel) {
                     val token = result.accessToken
                     if (!token.isNullOrBlank()) {
                         viewModel.onAuthorizationGranted(token)
+                        if (syncState.spreadsheetId.isBlank()) {
+                            showSyncSheet = true
+                        }
+                        viewModel.postMessage("Google Account connected")
                     } else {
-                        viewModel.onAuthorizationFailed("No access token returned. Try again.")
+                        val msg = "No access token returned. Try again or use Fixed Sheet & Web App mode."
+                        viewModel.onAuthorizationFailed(msg)
+                        viewModel.postMessage(msg)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: ApiException) {
-                viewModel.onAuthorizationFailed(
-                    "Google sign-in unavailable (${e.statusCode}). Check Google Play Services and OAuth configuration."
-                )
             } catch (e: Exception) {
-                viewModel.onAuthorizationFailed(e.localizedMessage ?: "Google authorization failed.")
+                val msg = SheetsAuthManager.describeAuthError(e)
+                viewModel.onAuthorizationFailed(msg)
+                viewModel.postMessage(msg)
             }
         }
     }
@@ -446,12 +474,26 @@ fun LineSheetApp(viewModel: ProductionViewModel) {
                                     onEditRecord = { editingRecord = it },
                                     onToggleAutoSync = viewModel::toggleAutoSync,
                                     onToggleAutoImport = viewModel::toggleAutoImport,
-                                    onImportNow = {
-                                        if (syncState.isLinked && syncState.isAuthorized) {
-                                            viewModel.pullFromSheetsNow(silent = false)
-                                        } else {
-                                            showSyncSheet = true
+                                    onSaveAndUpdate = {
+                                        when {
+                                            syncState.isReadyToSync -> viewModel.pushToSheetsNow(silent = false)
+                                            syncState.syncMode == SyncMode.OAUTH && !syncState.isAuthorized -> startGoogleSheetsAuth()
+                                            else -> showSyncSheet = true
                                         }
+                                    },
+                                    onImportNow = {
+                                        when {
+                                            syncState.isReadyToSync -> viewModel.pullFromSheetsNow(silent = false)
+                                            syncState.syncMode == SyncMode.OAUTH && !syncState.isAuthorized -> startGoogleSheetsAuth()
+                                            else -> showSyncSheet = true
+                                        }
+                                    },
+                                    onOpenSheet = ::openLinkedSheet,
+                                    onSwitchSyncMode = viewModel::switchSyncMode,
+                                    onSaveWebAppConfig = viewModel::saveWebAppConfig,
+                                    onConnectGoogle = ::startGoogleSheetsAuth,
+                                    onCopyScriptSuccess = {
+                                        viewModel.postMessage("Copied Apps Script code to clipboard")
                                     }
                                 )
                             }
@@ -492,6 +534,11 @@ fun LineSheetApp(viewModel: ProductionViewModel) {
             onRefreshDriveFiles = viewModel::refreshDriveSpreadsheets,
             onToggleAutoSync = viewModel::toggleAutoSync,
             onToggleAutoImport = viewModel::toggleAutoImport,
+            onSwitchMode = viewModel::switchSyncMode,
+            onSaveWebAppConfig = viewModel::saveWebAppConfig,
+            onCopyScriptSuccess = {
+                viewModel.postMessage("Copied Apps Script code to clipboard")
+            },
             onPushNow = { viewModel.pushToSheetsNow(silent = false) },
             onPullNow = { viewModel.pullFromSheetsNow(silent = false) },
             onOpenInSheets = ::openLinkedSheet,

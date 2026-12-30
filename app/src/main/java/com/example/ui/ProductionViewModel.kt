@@ -8,12 +8,14 @@ import com.example.data.ProductionOptions
 import com.example.data.ProductionRecord
 import com.example.data.ProductionRepository
 import com.example.sheets.GoogleSheetsApiClient
+import com.example.sheets.GoogleSheetsWebAppClient
 import com.example.sheets.SheetMetadata
 import com.example.sheets.SheetsApiException
 import com.example.sheets.SheetsAuthManager
 import com.example.sheets.SheetsPreferences
 import com.example.sheets.SheetsSyncUiState
 import com.example.sheets.SheetsUnauthorizedException
+import com.example.sheets.SyncMode
 import com.example.sheets.SyncPhase
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -80,7 +82,8 @@ data class LineSheetUiState(
 class ProductionViewModel(
     private val repository: ProductionRepository,
     private val sheetsPrefs: SheetsPreferences,
-    private val sheetsClient: GoogleSheetsApiClient = GoogleSheetsApiClient()
+    private val sheetsClient: GoogleSheetsApiClient = GoogleSheetsApiClient(),
+    private val webAppClient: GoogleSheetsWebAppClient = GoogleSheetsWebAppClient()
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -104,16 +107,29 @@ class ProductionViewModel(
     private fun loadInitialSyncState(): SheetsSyncUiState {
         val cfg = sheetsPrefs.load()
         lastSyncedHash = cfg.lastSyncedHash
+        val isAuthorized = SheetsAuthManager.currentInMemoryToken() != null
+        val initialPhase = when {
+            !cfg.isLinked -> SyncPhase.DISCONNECTED
+            cfg.syncMode == SyncMode.WEB_APP -> SyncPhase.LINKED_IDLE
+            isAuthorized -> SyncPhase.LINKED_IDLE
+            else -> SyncPhase.AUTH_REQUIRED
+        }
         return SheetsSyncUiState(
-            phase = if (cfg.isLinked) SyncPhase.AUTH_REQUIRED else SyncPhase.DISCONNECTED,
-            isAuthorized = SheetsAuthManager.currentInMemoryToken() != null,
+            phase = initialPhase,
+            syncMode = cfg.syncMode,
+            webAppUrl = cfg.webAppUrl,
+            isAuthorized = isAuthorized,
             spreadsheetId = cfg.spreadsheetId,
             spreadsheetTitle = cfg.spreadsheetTitle,
             sheetName = cfg.sheetName,
             sheetId = cfg.sheetId,
             autoSyncEnabled = cfg.autoSyncEnabled,
             autoImportEnabled = cfg.autoImportEnabled,
-            lastSyncEpochMs = cfg.lastSyncEpochMs
+            lastSyncEpochMs = cfg.lastSyncEpochMs,
+            lastSavedEpochMs = cfg.lastSavedEpochMs,
+            lastSavedNote = cfg.lastSavedNote,
+            lastImportedEpochMs = cfg.lastImportedEpochMs,
+            lastImportedNote = cfg.lastImportedNote
         )
     }
 
@@ -278,7 +294,7 @@ class ProductionViewModel(
         isForeground = foreground
         if (foreground) {
             val state = _syncState.value
-            if (state.isLinked && state.isAuthorized) {
+            if (state.isReadyToSync) {
                 if (state.autoSyncEnabled && hasUnsavedLocalChanges()) {
                     pushToSheetsNow(silent = true)
                 } else if (state.autoImportEnabled) {
@@ -290,7 +306,7 @@ class ProductionViewModel(
             pollJob?.cancel()
             pollJob = null
             val state = _syncState.value
-            if (state.isLinked && state.isAuthorized && state.autoSyncEnabled && (pushJob?.isActive == true || hasUnsavedLocalChanges())) {
+            if (state.isReadyToSync && state.autoSyncEnabled && (pushJob?.isActive == true || hasUnsavedLocalChanges())) {
                 pushJob?.cancel()
                 pushJob = null
                 pushToSheetsNow(silent = true)
@@ -391,12 +407,15 @@ class ProductionViewModel(
                     lastSyncedHash = hash
                     val updated = _syncState.value.copy(
                         phase = SyncPhase.SYNCED,
+                        syncMode = SyncMode.OAUTH,
                         isAuthorized = true,
                         spreadsheetId = meta.spreadsheetId,
                         spreadsheetTitle = meta.title,
                         sheetName = meta.sheetName,
                         sheetId = meta.sheetId,
                         lastSyncEpochMs = now,
+                        lastSavedEpochMs = now,
+                        lastSavedNote = "${current.size} updated",
                         lastError = null
                     )
                     _syncState.value = updated
@@ -458,12 +477,17 @@ class ProductionViewModel(
                     lastSyncedHash = finalHash
                     val updated = _syncState.value.copy(
                         phase = SyncPhase.SYNCED,
+                        syncMode = SyncMode.OAUTH,
                         isAuthorized = true,
                         spreadsheetId = meta.spreadsheetId,
                         spreadsheetTitle = meta.title,
                         sheetName = meta.sheetName,
                         sheetId = meta.sheetId,
                         lastSyncEpochMs = now,
+                        lastSavedEpochMs = if (remote.isEmpty()) now else _syncState.value.lastSavedEpochMs,
+                        lastSavedNote = if (remote.isEmpty()) "${latestRecords.size} updated" else _syncState.value.lastSavedNote,
+                        lastImportedEpochMs = if (remote.isNotEmpty()) now else _syncState.value.lastImportedEpochMs,
+                        lastImportedNote = if (remote.isNotEmpty()) "${remote.size} updated" else _syncState.value.lastImportedNote,
                         lastError = null
                     )
                     _syncState.value = updated
@@ -492,6 +516,67 @@ class ProductionViewModel(
         }
     }
 
+    fun switchSyncMode(mode: SyncMode) {
+        _syncState.update { state ->
+            val nextPhase = when {
+                mode == SyncMode.WEB_APP && state.webAppUrl.isNotBlank() -> SyncPhase.LINKED_IDLE
+                mode == SyncMode.WEB_APP -> SyncPhase.DISCONNECTED
+                state.spreadsheetId.isBlank() -> SyncPhase.DISCONNECTED
+                state.isAuthorized -> SyncPhase.LINKED_IDLE
+                else -> SyncPhase.AUTH_REQUIRED
+            }
+            val updated = state.copy(syncMode = mode, phase = nextPhase, lastError = null)
+            sheetsPrefs.save(updated.toMetadataConfig(lastSyncedHash))
+            updated
+        }
+        startPollingIfEligible()
+    }
+
+    fun saveWebAppConfig(
+        rawWebAppUrl: String,
+        rawSheetUrlOrId: String,
+        rawTabName: String
+    ) {
+        val cleanUrl = rawWebAppUrl.trim()
+        if (!GoogleSheetsWebAppClient.isValidWebAppUrl(cleanUrl)) {
+            _syncState.update {
+                it.copy(
+                    phase = SyncPhase.ERROR,
+                    lastError = "Enter a valid Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec)."
+                )
+            }
+            return
+        }
+        val cleanTab = rawTabName.trim().ifBlank { GoogleSheetsApiClient.DEFAULT_SHEET_NAME }
+        val extractedId = rawSheetUrlOrId.trim().takeIf { it.isNotBlank() }?.let {
+            SheetsAuthManager.extractSpreadsheetId(it)
+        }
+        if (rawSheetUrlOrId.isNotBlank() && extractedId == null) {
+            _syncState.update {
+                it.copy(
+                    phase = SyncPhase.ERROR,
+                    lastError = "Paste a valid Google Sheet URL or Spreadsheet ID (or leave blank to use the active sheet)."
+                )
+            }
+            return
+        }
+        _syncState.update { state ->
+            val updated = state.copy(
+                syncMode = SyncMode.WEB_APP,
+                webAppUrl = cleanUrl,
+                spreadsheetId = extractedId ?: state.spreadsheetId,
+                spreadsheetTitle = state.spreadsheetTitle.ifBlank { "Fixed Google Sheet" },
+                sheetName = cleanTab,
+                phase = SyncPhase.LINKED_IDLE,
+                lastError = null
+            )
+            sheetsPrefs.save(updated.toMetadataConfig(lastSyncedHash))
+            updated
+        }
+        _message.value = "Google Sheet settings saved (Web App · $cleanTab)"
+        startPollingIfEligible()
+    }
+
     fun toggleAutoSync(enabled: Boolean) {
         _syncState.update { state ->
             val updated = state.copy(autoSyncEnabled = enabled)
@@ -500,7 +585,7 @@ class ProductionViewModel(
         }
         if (enabled) {
             val state = _syncState.value
-            if (state.isLinked && state.isAuthorized) {
+            if (state.isReadyToSync) {
                 pushJob?.cancel()
                 pushJob = null
                 pushToSheetsNow(silent = false)
@@ -522,7 +607,7 @@ class ProductionViewModel(
         if (enabled) {
             startPollingIfEligible()
             val state = _syncState.value
-            if (state.isLinked && state.isAuthorized) {
+            if (state.isReadyToSync) {
                 pullFromSheetsNow(silent = false)
             }
         } else {
@@ -540,6 +625,7 @@ class ProductionViewModel(
             SheetsAuthManager.invalidateToken(context)
             _syncState.value = SheetsSyncUiState(
                 phase = SyncPhase.DISCONNECTED,
+                syncMode = _syncState.value.syncMode,
                 isAuthorized = false,
                 autoSyncEnabled = true,
                 autoImportEnabled = _syncState.value.autoImportEnabled
@@ -551,7 +637,7 @@ class ProductionViewModel(
     fun scheduleAutoPush() {
         val state = _syncState.value
         if (!state.isLinked || !state.autoSyncEnabled) return
-        if (SheetsAuthManager.currentInMemoryToken().isNullOrBlank()) {
+        if (state.syncMode == SyncMode.OAUTH && SheetsAuthManager.currentInMemoryToken().isNullOrBlank()) {
             _syncState.update { it.copy(phase = SyncPhase.AUTH_REQUIRED) }
             return
         }
@@ -568,36 +654,64 @@ class ProductionViewModel(
     fun pushToSheetsNow(silent: Boolean = false) {
         val state = _syncState.value
         if (!state.isLinked) return
-        val token = SheetsAuthManager.currentInMemoryToken()
-        if (token.isNullOrBlank()) {
-            _syncState.update { it.copy(phase = SyncPhase.AUTH_REQUIRED) }
-            return
+        val token = if (state.syncMode == SyncMode.OAUTH) {
+            val t = SheetsAuthManager.currentInMemoryToken()
+            if (t.isNullOrBlank()) {
+                _syncState.update { it.copy(phase = SyncPhase.AUTH_REQUIRED) }
+                return
+            }
+            t
+        } else {
+            ""
         }
         viewModelScope.launch {
             syncMutex.withLock {
                 val curState = _syncState.value
                 if (!curState.isLinked) return@withLock
-                val meta = SheetMetadata(
-                    spreadsheetId = curState.spreadsheetId,
-                    title = curState.spreadsheetTitle,
-                    sheetName = curState.sheetName,
-                    sheetId = curState.sheetId
-                )
                 val snapshot = latestRecords
                 val hash = GoogleSheetsApiClient.computeRecordsHash(snapshot)
-                if (silent && hash == lastSyncedHash && curState.lastSyncEpochMs > 0L) {
-                    _syncState.update { it.copy(phase = SyncPhase.SYNCED, lastError = null) }
+                if (silent && hash == lastSyncedHash && curState.lastSavedEpochMs > 0L) {
+                    _syncState.update {
+                        it.copy(
+                            phase = SyncPhase.SYNCED,
+                            lastSavedNote = "up to date",
+                            lastError = null
+                        )
+                    }
                     return@withLock
                 }
 
                 _syncState.update { it.copy(phase = SyncPhase.SYNCING, lastError = null) }
                 try {
-                    sheetsClient.pushRecords(token, meta, snapshot)
+                    val savedCount = if (curState.syncMode == SyncMode.WEB_APP) {
+                        webAppClient.pushRecords(
+                            webAppUrl = curState.webAppUrl,
+                            tabName = curState.sheetName,
+                            spreadsheetId = curState.spreadsheetId,
+                            records = snapshot
+                        )
+                    } else {
+                        val meta = SheetMetadata(
+                            spreadsheetId = curState.spreadsheetId,
+                            title = curState.spreadsheetTitle,
+                            sheetName = curState.sheetName,
+                            sheetId = curState.sheetId
+                        )
+                        sheetsClient.pushRecords(token, meta, snapshot)
+                        snapshot.size
+                    }
                     val now = System.currentTimeMillis()
+                    val note = if (hash == lastSyncedHash && curState.lastSavedEpochMs > 0L) {
+                        "up to date"
+                    } else {
+                        "$savedCount updated"
+                    }
                     lastSyncedHash = hash
                     val updated = _syncState.value.copy(
                         phase = SyncPhase.SYNCED,
                         lastSyncEpochMs = now,
+                        lastSavedEpochMs = now,
+                        lastSavedNote = note,
                         lastError = null
                     )
                     _syncState.value = updated
@@ -605,7 +719,7 @@ class ProductionViewModel(
                     _message.value = if (silent) {
                         "Auto-saved to Google Sheets"
                     } else {
-                        "Saved ${snapshot.size} rows to Google Sheets"
+                        "Saved & updated $savedCount record(s) in Google Sheets"
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -615,7 +729,7 @@ class ProductionViewModel(
                     _syncState.update {
                         it.copy(
                             phase = SyncPhase.ERROR,
-                            lastError = e.message ?: "Auto-save failed."
+                            lastError = e.message ?: "Save to Google Sheets failed."
                         )
                     }
                     if (!silent) {
@@ -629,10 +743,15 @@ class ProductionViewModel(
     fun pullFromSheetsNow(silent: Boolean = false) {
         val state = _syncState.value
         if (!state.isLinked) return
-        val token = SheetsAuthManager.currentInMemoryToken()
-        if (token.isNullOrBlank()) {
-            _syncState.update { it.copy(phase = SyncPhase.AUTH_REQUIRED) }
-            return
+        val token = if (state.syncMode == SyncMode.OAUTH) {
+            val t = SheetsAuthManager.currentInMemoryToken()
+            if (t.isNullOrBlank()) {
+                _syncState.update { it.copy(phase = SyncPhase.AUTH_REQUIRED) }
+                return
+            }
+            t
+        } else {
+            ""
         }
         viewModelScope.launch {
             if (syncMutex.isLocked) return@launch
@@ -642,33 +761,48 @@ class ProductionViewModel(
                 // Do not overwrite pending local edits with a background poll
                 if (silent && (pushJob?.isActive == true || (curState.autoSyncEnabled && hasUnsavedLocalChanges()))) return@withLock
 
-                val meta = SheetMetadata(
-                    spreadsheetId = curState.spreadsheetId,
-                    title = curState.spreadsheetTitle,
-                    sheetName = curState.sheetName,
-                    sheetId = curState.sheetId
-                )
                 if (!silent) {
                     _syncState.update { it.copy(phase = SyncPhase.SYNCING, lastError = null) }
                 }
                 try {
-                    val remote = sheetsClient.pullRecords(token, meta)
+                    val remote = if (curState.syncMode == SyncMode.WEB_APP) {
+                        webAppClient.pullRecords(
+                            webAppUrl = curState.webAppUrl,
+                            tabName = curState.sheetName,
+                            spreadsheetId = curState.spreadsheetId
+                        )
+                    } else {
+                        val meta = SheetMetadata(
+                            spreadsheetId = curState.spreadsheetId,
+                            title = curState.spreadsheetTitle,
+                            sheetName = curState.sheetName,
+                            sheetId = curState.sheetId
+                        )
+                        sheetsClient.pullRecords(token, meta)
+                    }
                     val remoteHash = GoogleSheetsApiClient.computeRecordsHash(remote)
                     val now = System.currentTimeMillis()
+                    val importNote: String
                     if (remote.isNotEmpty() && remoteHash != lastSyncedHash) {
                         repository.importAll(remote, replaceExisting = true)
                         lastSyncedHash = remoteHash
+                        importNote = "${remote.size} updated"
                         _message.value = if (silent) {
                             "Auto-imported ${remote.size} rows from Google Sheets"
                         } else {
                             "Imported ${remote.size} updated rows from Google Sheets"
                         }
-                    } else if (!silent) {
-                        _message.value = "Already up to date with Google Sheets"
+                    } else {
+                        importNote = "up to date"
+                        if (!silent) {
+                            _message.value = "Already up to date with Google Sheets"
+                        }
                     }
                     val updated = _syncState.value.copy(
                         phase = SyncPhase.SYNCED,
                         lastSyncEpochMs = now,
+                        lastImportedEpochMs = now,
+                        lastImportedNote = importNote,
                         lastError = null
                     )
                     _syncState.value = updated
@@ -694,12 +828,12 @@ class ProductionViewModel(
     private fun startPollingIfEligible() {
         pollJob?.cancel()
         val state = _syncState.value
-        if (!isForeground || !state.isLinked || !state.autoImportEnabled || !state.isAuthorized) return
+        if (!isForeground || !state.isReadyToSync || !state.autoImportEnabled) return
         pollJob = viewModelScope.launch {
             while (isActive) {
                 delay(POLL_INTERVAL_MS)
                 val s = _syncState.value
-                if (!isForeground || !s.isLinked || !s.autoImportEnabled || !s.isAuthorized) break
+                if (!isForeground || !s.isReadyToSync || !s.autoImportEnabled) break
                 pullFromSheetsNow(silent = true)
             }
         }
